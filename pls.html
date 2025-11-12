@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Dynaverse Creator</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; color: white; }
+  canvas { display: block; }
+  #instructions {
+    position: absolute;
+    top: 10px; left: 10px;
+    background: rgba(0,0,0,0.5);
+    padding: 10px;
+    border-radius: 6px;
+  }
+  #newObjBtn, #undoBtn, #playBtn, #blockType {
+    position: absolute;
+    padding: 8px 12px;
+    font-size: 16px;
+    border: none;
+    border-radius: 5px;
+    color: white;
+    cursor: pointer;
+  }
+  #newObjBtn { top: 60px; left: 10px; background: #28a745; }
+  #newObjBtn:hover { background: #218838; }
+  #undoBtn { top: 100px; left: 10px; background: #dc3545; }
+  #undoBtn:hover { background: #c82333; }
+  #playBtn { top: 140px; left: 10px; background: #007bff; }
+  #playBtn:hover { background: #0056b3; }
+  #blockType {
+    top: 180px; left: 10px;
+    background: #6c757d;
+    color: white;
+  }
+  #codeBox {
+    position: absolute;
+    top: 240px; left: 10px;
+    width: 400px; height: 300px;
+    background: rgba(0,0,0,0.7);
+    padding: 10px;
+    overflow: auto;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    font-family: monospace;
+    color: #0f0;
+  }
+</style>
+</head>
+<body>
+<div id="instructions">
+  W/S: forward/backward | A/D: left/right | I/K: up/down | Space: jump
+</div>
+<button id="newObjBtn">+</button>
+<button id="undoBtn">-</button>
+<button id="playBtn">Play</button>
+<select id="blockType">
+  <option value="normal">Normal Block</option>
+  <option value="kill">Kill Block</option>
+</select>
+<div id="codeBox"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+// --- Scene setup ---
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Lighting
+const light = new THREE.DirectionalLight(0xffffff, 1);
+light.position.set(2, 5, 3);
+scene.add(light);
+
+// Ground
+const textureLoader = new THREE.TextureLoader();
+const grassTexture = textureLoader.load(
+  'https://media.gettyimages.com/id/1485908140/photo/white-color-with-an-old-grunge-wall-concrete-texture-as-a-background.jpg?s=612x612&w=0&k=20&c=y547HLGoFvparQI-n27O84RnI4-YNqIuf-NIw0GPPDw='
+);
+grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
+grassTexture.repeat.set(10, 10);
+const groundGeo = new THREE.PlaneGeometry(50, 50);
+const groundMat = new THREE.MeshStandardMaterial({ map: grassTexture });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Player cube
+const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+const cubeMat = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+const cube = new THREE.Mesh(cubeGeo, cubeMat);
+cube.position.set(0, 1, 0);
+scene.add(cube);
+
+let startPosition = cube.position.clone();
+let cameraOffset = new THREE.Vector3(0, 5, 10);
+camera.position.copy(cube.position).add(cameraOffset);
+
+// Controls
+const keys = {};
+document.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+const moveSpeed = 0.05;
+let velocityY = 0;
+const gravity = -0.01;
+let onGround = true;
+
+// Blocks
+const placedBlocks = [];
+const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+const normalMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
+const killMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+
+// Play/Edit mode
+let playMode = false;
+
+// --- Buttons ---
+document.getElementById("newObjBtn").addEventListener("click", () => {
+  if (playMode) return;
+  const type = document.getElementById("blockType").value;
+  const mat = type === "kill" ? killMat : normalMat;
+  const b = new THREE.Mesh(blockGeo, mat);
+  b.position.copy(cube.position).round();
+  b.userData.type = type;
+  scene.add(b);
+  placedBlocks.push(b);
+});
+
+document.getElementById("undoBtn").addEventListener("click", () => {
+  if (playMode) return;
+  const last = placedBlocks.pop();
+  if (last) scene.remove(last);
+});
+
+const playBtn = document.getElementById("playBtn");
+playBtn.addEventListener("click", () => {
+  playMode = !playMode;
+  playBtn.textContent = playMode ? "Edit" : "Play";
+  const codeBox = document.getElementById("codeBox");
+
+  if (playMode) {
+    // Generate code display
+    let codeStr = "// Hard-coded blocks\n";
+    placedBlocks.forEach((b, i) => {
+      const type = b.userData.type;
+      codeStr += `const block${i} = new THREE.Mesh(blockGeo, ${type === "kill" ? "killMat" : "normalMat"});\n`;
+      codeStr += `block${i}.position.set(${b.position.x.toFixed(2)}, ${b.position.y.toFixed(2)}, ${b.position.z.toFixed(2)});\n`;
+      codeStr += `block${i}.userData.type = "${type}";\n`;
+      codeStr += `scene.add(block${i});\n\n`;
+    });
+    codeBox.textContent = codeStr;
+  } else {
+    codeBox.textContent = "";
+  }
+});
+
+// --- Collision detection (simple AABB) ---
+function checkCollision(newPos) {
+  for (const block of placedBlocks) {
+    const dx = Math.abs(newPos.x - block.position.x);
+    const dy = Math.abs(newPos.y - block.position.y);
+    const dz = Math.abs(newPos.z - block.position.z);
+    if (dx < 1 && dy < 1 && dz < 1) {
+      return block;
+    }
+  }
+  return null;
+}
+
+// --- Animation loop ---
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (!playMode) {
+    // EDIT MODE
+    if (keys["w"]) cube.position.z -= moveSpeed;
+    if (keys["s"]) cube.position.z += moveSpeed;
+    if (keys["a"]) cube.position.x -= moveSpeed;
+    if (keys["d"]) cube.position.x += moveSpeed;
+    if (keys["i"]) cube.position.y += moveSpeed;
+    if (keys["k"]) cube.position.y -= moveSpeed;
+  } else {
+    // PLAY MODE
+    const newPos = cube.position.clone();
+    if (keys["w"]) newPos.z -= moveSpeed;
+    if (keys["s"]) newPos.z += moveSpeed;
+    if (keys["a"]) newPos.x -= moveSpeed;
+    if (keys["d"]) newPos.x += moveSpeed;
+
+    const hitBlock = checkCollision(newPos);
+    if (!hitBlock) cube.position.copy(newPos);
+    else if (hitBlock.userData.type === "kill") {
+      // Respawn player
+      cube.position.copy(startPosition.clone());
+      velocityY = 0;
+      onGround = true;
+    }
+
+    // Jump + gravity
+    if (keys[" "] && onGround) { velocityY = 0.2; onGround = false; }
+    velocityY += gravity;
+    cube.position.y += velocityY;
+
+    // Ground collision
+    if (cube.position.y <= 1) {
+      cube.position.y = 1;
+      velocityY = 0;
+      onGround = true;
+    } else {
+      onGround = false;
+    }
+
+    // Block collisions (top and bottom)
+    for (const block of placedBlocks) {
+      const closeX = Math.abs(cube.position.x - block.position.x) < 1;
+      const closeZ = Math.abs(cube.position.z - block.position.z) < 1;
+      if (closeX && closeZ) {
+        // Kill block check
+        if (block.userData.type === "kill" &&
+            Math.abs(cube.position.y - block.position.y) < 1) {
+          cube.position.copy(startPosition.clone());
+          velocityY = 0;
+          onGround = true;
+          continue;
+        }
+        // --- Ceiling ---
+        if (cube.position.y + 0.5 >= block.position.y - 0.5 && velocityY > 0 &&
+            cube.position.y < block.position.y) {
+          cube.position.y = block.position.y - 1;
+          velocityY = 0;
+        }
+        // --- Floor ---
+        if (cube.position.y - 0.5 <= block.position.y + 0.5 && velocityY < 0 &&
+            cube.position.y > block.position.y) {
+          cube.position.y = block.position.y + 1;
+          velocityY = 0;
+          onGround = true;
+        }
+      }
+    }
+  }
+
+  // Camera follow
+  const desiredPos = cube.position.clone().add(cameraOffset);
+  camera.position.lerp(desiredPos, 0.1);
+  camera.lookAt(cube.position);
+
+  renderer.render(scene, camera);
+}
+animate();
+
+// --- Resize handler ---
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
